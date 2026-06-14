@@ -6,13 +6,12 @@ const startScreen = document.getElementById('start-screen');
 const btnStart = document.getElementById('btn-start');
 const fileP1 = document.getElementById('file-p1');
 const fileCPU = document.getElementById('file-cpu');
-const fileBG = document.getElementById('file-bg'); // ★ 背景ファイル
+const fileBG = document.getElementById('file-bg');
 const lblP1 = document.getElementById('lbl-p1');
 const lblCPU = document.getElementById('lbl-cpu');
-const lblBG = document.getElementById('lbl-bg');   // ★ 背景ラベル
+const lblBG = document.getElementById('lbl-bg');
 
 const canvasContainer = document.getElementById('canvas-container');
-const gameUI = document.getElementById('game-ui');
 const damageUI = document.getElementById('damage-ui');
 const loading = document.getElementById('loading');
 const textP1Percent = document.getElementById('p1-percent');
@@ -113,10 +112,9 @@ function endGame(message, color) {
 
 let p1File = null;
 let cpuFile = null;
-let bgFile = null; // ★ 背景ファイル保持用
+let bgFile = null;
 
 function checkFiles() {
-    // 1PとCPUが選ばれていればスタート可能（背景は任意）
     if (p1File && cpuFile) btnStart.style.display = 'block';
 }
 
@@ -128,7 +126,6 @@ fileP1.addEventListener('change', (e) => {
         checkFiles();
     }
 });
-
 fileCPU.addEventListener('change', (e) => {
     if (e.target.files[0]) {
         cpuFile = e.target.files[0];
@@ -137,8 +134,6 @@ fileCPU.addEventListener('change', (e) => {
         checkFiles();
     }
 });
-
-// ★ 背景画像が選択されたときの処理
 fileBG.addEventListener('change', (e) => {
     if (e.target.files[0]) {
         bgFile = e.target.files[0];
@@ -148,12 +143,11 @@ fileBG.addEventListener('change', (e) => {
 });
 
 const scene = new THREE.Scene();
-// ★ カスタム背景がくっきり見えるように Fog（霧）を削除しました
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
 camera.position.set(0, 3, 12); 
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // alpha: trueで背景が透過します
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); 
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
 renderer.shadowMap.enabled = true;
@@ -173,12 +167,8 @@ dirLight.shadow.mapSize.width = 1024;
 dirLight.shadow.mapSize.height = 1024;
 scene.add(dirLight);
 
-// ==========================================
-// ステージと空中足場（プラットフォーム）の作成
-// ==========================================
 const platforms = [];
 
-// 1. メインステージ
 const stageWidth = 24;
 const stageGeometry = new THREE.BoxGeometry(stageWidth, 2, 6);
 const stageMaterial = new THREE.MeshStandardMaterial({ color: 0x7cb342, roughness: 0.9 });
@@ -188,7 +178,6 @@ mainStage.receiveShadow = true;
 scene.add(mainStage);
 platforms.push({ x: 0, y: 0, halfWidth: stageWidth / 2 });
 
-// 2. 空中足場（左右に2カ所）
 const platWidth = 6;
 const platGeometry = new THREE.BoxGeometry(platWidth, 0.4, 4);
 const platMaterial = new THREE.MeshStandardMaterial({ color: 0x8bc34a, roughness: 0.8 });
@@ -206,7 +195,6 @@ platRight.receiveShadow = true;
 platRight.castShadow = true;
 scene.add(platRight);
 platforms.push({ x: 6, y: 4, halfWidth: platWidth / 2 });
-// ==========================================
 
 class Fighter {
     constructor(startX, isCPU) {
@@ -220,8 +208,11 @@ class Fighter {
         this.jumpPower = 13.0;
         this.gravity = 28.0;
         
+        // ★ スタミナ関連の変数を追加
+        this.maxStamina = 100;
+        this.stamina = 100;
+
         this.canDoubleJump = true; 
-        
         this.isPunching = false;
         this.punchTimer = 0;
         this.punchDuration = 0.3;
@@ -236,11 +227,7 @@ class Fighter {
         this.isCPU = isCPU;
 
         const effectGeo = new THREE.SphereGeometry(0.7, 16, 16);
-        const effectMat = new THREE.MeshBasicMaterial({ 
-            color: isCPU ? 0xff3333 : 0x33aaff, 
-            transparent: true, 
-            opacity: 0.8 
-        });
+        const effectMat = new THREE.MeshBasicMaterial({ color: isCPU ? 0xff3333 : 0x33aaff, transparent: true, opacity: 0.8 });
         this.punchEffect = new THREE.Mesh(effectGeo, effectMat);
         this.punchEffect.visible = false; 
         scene.add(this.punchEffect);
@@ -252,34 +239,66 @@ const cpu = new Fighter(6, true);
 
 const keys = { left: false, right: false };
 const clock = new THREE.Clock();
+// =========================================================
+// 直感的な画面タップ操作 ＋ ★スタミナチェック
+// =========================================================
 
-function bindTouch(id, keyName) {
-    const btn = document.getElementById(id);
-    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); keys[keyName] = true; });
-    btn.addEventListener('pointerup', (e) => { e.preventDefault(); keys[keyName] = false; });
-    btn.addEventListener('pointerleave', (e) => { e.preventDefault(); keys[keyName] = false; });
+function getScreenPos(worldPos) {
+    const vector = worldPos.clone();
+    vector.project(camera);
+    return {
+        x: (vector.x + 1) / 2 * window.innerWidth,
+        y: -(vector.y - 1) / 2 * window.innerHeight
+    };
 }
-bindTouch('btn-left', 'left');
-bindTouch('btn-right', 'right');
 
-document.getElementById('btn-jump').addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    if (!gameStarted || isGameOver || p1.isDead) return; 
+const activePointers = new Map();
 
-    if (p1.isGrounded && !p1.isPunching) {
-        p1.vy = p1.jumpPower; 
-        p1.isGrounded = false; 
-    } else if (!p1.isGrounded && p1.canDoubleJump && !p1.isPunching) {
-        p1.vy = p1.jumpPower; 
-        p1.canDoubleJump = false; 
+document.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('#start-screen') || e.target.closest('button')) return;
+    
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (!gameStarted || isGameOver || p1.isDead || !p1.model || !cpu.model) return;
+
+    const p1Screen = getScreenPos(new THREE.Vector3(p1.x, p1.y + 1.5, 0));
+    const cpuScreen = getScreenPos(new THREE.Vector3(cpu.x, cpu.y + 1.5, 0));
+    
+    const distToCpu = Math.hypot(e.clientX - cpuScreen.x, e.clientY - cpuScreen.y);
+    
+    if (distToCpu < 150) {
+        // ★【攻撃】スタミナが40以上あるか確認して攻撃発動
+        if (!p1.isPunching && p1.stamina >= 40) { 
+            p1.isPunching = true; 
+            p1.punchTimer = 0; 
+            p1.hasHit = false; 
+            p1.stamina -= 40; // スタミナを消費
+        }
+    } else {
+        // 【ジャンプ】
+        if (e.clientY < p1Screen.y - 40 && Math.abs(e.clientX - p1Screen.x) < 150) {
+            if (p1.isGrounded && !p1.isPunching) {
+                p1.vy = p1.jumpPower; p1.isGrounded = false;
+            } else if (!p1.isGrounded && p1.canDoubleJump && !p1.isPunching) {
+                p1.vy = p1.jumpPower; p1.canDoubleJump = false;
+            }
+        }
     }
 });
 
-document.getElementById('btn-attack').addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    if (!gameStarted || isGameOver || p1.isDead) return; 
-    if (!p1.isPunching && p1.model) { p1.isPunching = true; p1.punchTimer = 0; p1.hasHit = false; }
+document.addEventListener('pointermove', (e) => {
+    if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
 });
+
+const removePointer = (e) => { activePointers.delete(e.pointerId); };
+document.addEventListener('pointerup', removePointer);
+document.addEventListener('pointercancel', removePointer);
+document.addEventListener('pointerout', removePointer);
+document.addEventListener('pointerleave', removePointer);
+
+// =========================================================
 
 function loadFighterModel(file, fighter, onComplete) {
     const loader = new GLTFLoader();
@@ -306,12 +325,11 @@ btnStart.addEventListener('click', () => {
     startScreen.style.display = 'none';
     loading.style.display = 'block';
 
-    // ★ 選んだ背景画像がある場合、画面全体（body）の背景に設定する
     if (bgFile) {
         const bgURL = URL.createObjectURL(bgFile);
         document.body.style.backgroundImage = `url(${bgURL})`;
-        document.body.style.backgroundSize = 'cover'; // 画面全体に綺麗に広げる
-        document.body.style.backgroundPosition = 'center'; // 中央揃え
+        document.body.style.backgroundSize = 'cover'; 
+        document.body.style.backgroundPosition = 'center'; 
         document.body.style.backgroundRepeat = 'no-repeat';
     }
 
@@ -321,7 +339,6 @@ btnStart.addEventListener('click', () => {
         if (loadedCount === 2) {
             loading.style.display = 'none';
             canvasContainer.style.display = 'block';
-            gameUI.style.display = 'block';
             damageUI.style.display = 'flex';
             
             updateDamageUI(); 
@@ -333,13 +350,20 @@ btnStart.addEventListener('click', () => {
     loadFighterModel(cpuFile, cpu, checkLoad);
 });
 
+// ★ ダメージUIの更新時に、スタミナバーのHTMLも作成する
 function updateDamageUI() {
     const p1Hearts = '❤️'.repeat(Math.max(0, p1.stocks));
-    textP1Percent.innerHTML = Math.floor(p1.damage) + '%<br><span style="font-size: 20px; text-shadow: none;">' + p1Hearts + '</span>';
+    textP1Percent.innerHTML = Math.floor(p1.damage) + '%<br><span style="font-size: 20px; text-shadow: none;">' + p1Hearts + '</span>' +
+        `<div style="width: 100%; height: 8px; background: #222; margin-top: 6px; border-radius: 4px; overflow: hidden; border: 2px solid #000;">
+            <div id="p1-stamina-fill" style="width: ${p1.stamina}%; height: 100%; background: #33ffaa;"></div>
+        </div>`;
     textP1Percent.style.color = p1.damage > 100 ? '#ff3333' : (p1.damage > 50 ? '#ffaa00' : '#ffffff');
     
     const cpuHearts = '❤️'.repeat(Math.max(0, cpu.stocks));
-    textCPUPercent.innerHTML = Math.floor(cpu.damage) + '%<br><span style="font-size: 20px; text-shadow: none;">' + cpuHearts + '</span>';
+    textCPUPercent.innerHTML = Math.floor(cpu.damage) + '%<br><span style="font-size: 20px; text-shadow: none;">' + cpuHearts + '</span>' +
+        `<div style="width: 100%; height: 8px; background: #222; margin-top: 6px; border-radius: 4px; overflow: hidden; border: 2px solid #000;">
+            <div id="cpu-stamina-fill" style="width: ${cpu.stamina}%; height: 100%; background: #33ffaa;"></div>
+        </div>`;
     textCPUPercent.style.color = cpu.damage > 100 ? '#ff3333' : (cpu.damage > 50 ? '#ffaa00' : '#ffffff');
 }
 
@@ -372,19 +396,40 @@ function animate() {
     const delta = Math.min(clock.getDelta(), 0.1);
 
     if (p1.model && cpu.model) {
+        
+        keys.left = false;
+        keys.right = false;
+
+        if (gameStarted && !isGameOver && !p1.isDead) {
+            const p1Screen = getScreenPos(new THREE.Vector3(p1.x, p1.y + 1.5, 0));
+            const cpuScreen = getScreenPos(new THREE.Vector3(cpu.x, cpu.y + 1.5, 0));
+            
+            activePointers.forEach(pos => {
+                const distToCpu = Math.hypot(pos.x - cpuScreen.x, pos.y - cpuScreen.y);
+                const isJumpArea = (pos.y < p1Screen.y - 40 && Math.abs(pos.x - p1Screen.x) < 150);
+                
+                if (distToCpu >= 150 && !isJumpArea) {
+                    if (pos.x < p1Screen.x - 30) keys.left = true;
+                    if (pos.x > p1Screen.x + 30) keys.right = true;
+                }
+            });
+        }
+        
         if (gameStarted && !isGameOver && !p1.isPunching && !p1.isDead) {
             if (keys.left) { p1.x -= p1.speed * delta; p1.facing = -1; }
             if (keys.right) { p1.x += p1.speed * delta; p1.facing = 1; }
         }
 
+        // CPUのAI ★ CPUもスタミナ切れの時は攻撃しない
         if (gameStarted && !isGameOver && !cpu.isPunching && Math.abs(cpu.vx) < 2.0 && !cpu.isDead) {
             const distToP1 = p1.x - cpu.x;
             if (Math.abs(distToP1) > 2.0) {
                 cpu.x += Math.sign(distToP1) * (cpu.speed * 0.7) * delta; 
                 cpu.facing = Math.sign(distToP1);
             } else {
-                if (Math.random() < 0.05 && cpu.isGrounded) {
+                if (Math.random() < 0.05 && cpu.isGrounded && cpu.stamina >= 40) {
                     cpu.isPunching = true; cpu.punchTimer = 0; cpu.hasHit = false; cpu.facing = Math.sign(distToP1); 
+                    cpu.stamina -= 40; // CPUもスタミナ消費
                 }
             }
         }
@@ -399,8 +444,12 @@ function animate() {
         [p1, cpu].forEach(fighter => {
             if (fighter.isDead) return; 
 
-            const prevY = fighter.y;
+            // ★ スタミナの自動回復 (1秒間に 25 回復)
+            if (!fighter.isPunching) {
+                fighter.stamina = Math.min(fighter.maxStamina, fighter.stamina + 25 * delta);
+            }
 
+            const prevY = fighter.y;
             fighter.vy -= fighter.gravity * delta;
             fighter.y += fighter.vy * delta;
             fighter.x += fighter.vx * delta;
@@ -436,6 +485,7 @@ function animate() {
                 } else {
                     fighter.x = 0; fighter.y = 12; fighter.vy = 0; fighter.vx = 0; 
                     fighter.damage = 0; 
+                    fighter.stamina = fighter.maxStamina; // ★ 復帰時はスタミナ全回復
                     fighter.isPunching = false; 
                     fighter.canDoubleJump = true; 
                 }
@@ -450,6 +500,18 @@ function animate() {
         if (gameStarted && !isGameOver) {
             checkAttack(p1, cpu); 
             checkAttack(cpu, p1); 
+        }
+
+        // ★ スタミナゲージのUIアニメーション更新 (40未満なら赤色に)
+        const p1Fill = document.getElementById('p1-stamina-fill');
+        if (p1Fill) {
+            p1Fill.style.width = p1.stamina + '%';
+            p1Fill.style.background = p1.stamina >= 40 ? '#33ffaa' : '#ff3333';
+        }
+        const cpuFill = document.getElementById('cpu-stamina-fill');
+        if (cpuFill) {
+            cpuFill.style.width = cpu.stamina + '%';
+            cpuFill.style.background = cpu.stamina >= 40 ? '#33ffaa' : '#ff3333';
         }
 
         [p1, cpu].forEach(fighter => {
